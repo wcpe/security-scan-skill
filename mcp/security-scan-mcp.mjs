@@ -22,8 +22,9 @@ const TOOLS = [
       type: 'object',
       properties: {
         path: { type: 'string', description: '项目根目录，建议绝对路径' },
-        mode: { type: 'string', enum: ['l2', 'l3', 'full'], description: 'l2=工作区变更 / l3=已提交变更 / full=整仓' },
+        mode: { type: 'string', enum: ['l2', 'l3', 'full', 'paths'], description: 'l2=工作区变更 / l3=已提交变更 / full=整仓 / paths=指定文件或目录' },
         base: { type: 'string', description: 'L3 比较基线，如 origin/main、HEAD~3' },
+        paths: { type: 'array', items: { type: 'string' }, description: 'paths 模式下要扫描的文件或目录，可相对项目根' },
         max_candidates: { type: 'number', description: '最多返回候选点数量，默认 500' },
       },
       required: ['mode'],
@@ -147,6 +148,11 @@ function scopeScan (args) {
   try {
     const collectArgs = [join(SCRIPTS, 'collect_scope.py'), '--mode', mode, '--repo', dir, '--out', scopeFile]
     if (args.base && mode === 'l3') collectArgs.push('--base', String(args.base))
+    if (mode === 'paths') {
+      const paths = Array.isArray(args.paths) ? args.paths.map(String).filter(Boolean) : []
+      if (!paths.length) return text('mode=paths 需要 paths 数组，至少提供一个文件或目录。', true)
+      for (const target of paths) collectArgs.push('--path', target)
+    }
     const scope = run(py, collectArgs)
     if (scope.status !== 0) {
       return text((scope.stderr || scope.stdout || 'collect_scope.py 执行失败').trim(), true)

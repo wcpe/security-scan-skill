@@ -115,7 +115,7 @@ L1 / L2 范围小，单 Agent 完成即可，不必分治——为几十行改�
 python "$SKILL/scripts/render_report.py" --findings .tmp/security-scan/<ts>/findings.json --out-dir .tmp/security-scan/<ts>/
 ```
 
-生成 `report.md` 与 `report.html`（自包含单文件，可直接用浏览器打开）。
+生成 `report.md` 与 `report.html`（自包含单文件，可直接用浏览器打开），并同时生成 `report.sarif`，可上传 GitHub/Azure/GitLab Code Scanning。
 
 会话里同时给出摘要表，让用户不打开文件也能判断要不要处理：
 
@@ -168,7 +168,9 @@ python "$SKILL/scripts/render_report.py" --findings .tmp/security-scan/<ts>/find
 
 ## L1 常开快检（可选 hook）
 
-L1 除了当作手动模式跑，插件自带 `PreToolUse` 提交门与 `PostToolUse` 常开快检：前者只拦 `git commit` 的暂存区，后者覆盖 `apply_patch` / `Edit` / `Write` / `MultiEdit` / `edit` / `write` / `str_replace_editor` / `replace` 写入工具，对刚写入的内容做高危模式快检，命中就把提示回流给模型，在下一轮改动里处理掉。宿主未装 Python、插件根缺失或钩子异常时一律静默放行，不打断会话。
+L1 除了当作手动模式跑，插件自带 `PreToolUse` 提交门与 `PostToolUse` 常开快检：前者只拦 `git commit` 的暂存区**新增行**，不会因为文件里已有历史遗留高危写法而误拦无关改动；后者覆盖 `apply_patch` / `Edit` / `Write` / `MultiEdit` / `edit` / `write` / `str_replace_editor` / `replace` 写入工具，对刚写入的内容做高危模式快检，命中就把提示回流给模型，在下一轮改动里处理掉。宿主未装 Python、插件根缺失或钩子异常时一律静默放行，不打断会话。
+
+项目根可放 `.security-scan.json`：`rules` 追加自定义规则、`ignore_paths` 跳过匹配路径、`allow` 按 rule+path 或 fingerprint 定向豁免（必须写 `reason`）。豁免只在输出里计数并列明，不改变「候选点仍需语义验证」的判定纪律。
 
 ```bash
 # 手动对单个文件跑 L1

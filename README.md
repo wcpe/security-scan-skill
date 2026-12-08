@@ -51,8 +51,8 @@ codex plugin add security-scan@wcpe
 
 ### Hook 与 MCP
 
-- **提交门 Hook**：`git commit` 前对暂存区代码运行 L1 高置信规则；命中时阻断提交并提示先确认/修复。`git push` 只提示运行 L3，不强制拦截。三条配置都同时注册 `PreToolUse` 提交门与 `PostToolUse` 写入快检，写入 matcher 统一覆盖 `apply_patch` / `Edit` / `Write` / `MultiEdit` / `edit` / `write` / `str_replace_editor` / `replace`；宿主未装 Python、插件根缺失或钩子异常时静默放行。配置：Claude `hooks/hooks.json`、Codex `hooks/codex.json`、Devin 根 `hooks.json`。
-- **MCP 工具**：`security_scan` 收集 L2/L3/全量范围并预筛候选点；`security_scan_l1` 检查文件或代码片段；`security_scan_rules` 查询规则；`security_scan_read_doc` 读取技能与语言参考。MCP 只读，不直接改代码。
+- **提交门 Hook**：`git commit` 前对暂存区**新增行**运行 L1 高置信规则；命中时阻断提交并提示先确认/修复，不会因为文件里已有历史遗留命中而误拦无关改动。`git push` 只提示运行 L3，不强制拦截。三条配置都同时注册 `PreToolUse` 提交门与 `PostToolUse` 写入快检，写入 matcher 统一覆盖 `apply_patch` / `Edit` / `Write` / `MultiEdit` / `edit` / `write` / `str_replace_editor` / `replace`；宿主未装 Python、插件根缺失或钩子异常时静默放行。配置：Claude `hooks/hooks.json`、Codex `hooks/codex.json`、Devin 根 `hooks.json`。
+- **MCP 工具**：`security_scan` 收集 L2/L3/整仓/指定 `paths` 范围并预筛候选点；`security_scan_l1` 检查文件或代码片段；`security_scan_rules` 查询规则；`security_scan_read_doc` 读取技能与语言参考。MCP 只读，不直接改代码。
 - 预筛命中不是漏洞判定；仍要按 `SKILL.md` 验证 source → sink → sanitizer 的完整因果链，确认后才修复。
 
 ### Antigravity 插件
@@ -80,14 +80,38 @@ python skills/security-scan/scripts/l1_check.py --file src/foo.py --file src/bar
 python skills/security-scan/scripts/collect_scope.py --mode l3 --base origin/main --out .tmp/scope.json
 python skills/security-scan/scripts/prefilter.py --scope .tmp/scope.json --out .tmp/candidates.json
 
+# 或扫描指定目录/文件（MCP 的 mode=paths 等价入口）
+python skills/security-scan/scripts/collect_scope.py --mode paths --path src/auth --path src/export --out .tmp/scope.json
+
 # 模型逐条验证后渲染报告（findings.json 由验证环节产出）
 python skills/security-scan/scripts/render_report.py --findings .tmp/findings.json --out-dir .tmp/security-scan
+# 同一目录会同时生成 report.md、report.html 与 report.sarif（可上传 Code Scanning）
 
 # 装 L1 git 拦截钩子（可选）
 python skills/security-scan/scripts/install_l1_hook.py
 ```
 
 语言专项规则见 `references/lang/`（java-kotlin / js-ts / python / go / rust / php / csharp / ruby），污点分析方法论见 `references/taint-analysis.md`，报告结构见 `references/report-format.md`。
+
+## 项目配置 `.security-scan.json`
+
+目标项目根目录可放 `.security-scan.json`，`prefilter.py` 与 L1 Hook 都会自动读取：
+
+```json
+{
+  "rules": ["security-rules/custom.json"],
+  "ignore_paths": ["testdata/**"],
+  "allow": [
+    { "rule": "java-sink-runtime-exec", "path": "src/generated/**", "reason": "生成代码里命令模板固定" },
+    { "fingerprint": "c7cca1d7284e686e", "reason": "已确认是测试夹具" }
+  ]
+}
+```
+
+- `rules` 追加项目自定义规则文件，格式与内置 `rules.json` 相同；同 id 后加载覆盖默认规则。
+- `ignore_paths` 是 glob，直接跳过匹配文件。
+- `allow` 必须写 `reason`，按 rule + path 或 fingerprint 定向豁免；命中后不计入 candidates，但会在输出的 `suppressed` 里计数与列明，不会悄悄吞掉。
+- 没有该文件时行为保持兼容；配置 JSON 损坏或规则缺失会在结果里记录 `config_error`，不打断 Hook/扫描。
 
 ## 目录结构
 

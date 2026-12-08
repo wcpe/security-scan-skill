@@ -12,6 +12,8 @@
 """
 
 import argparse
+import fnmatch
+import hashlib
 import json
 import os
 import re
@@ -31,6 +33,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_RULES = os.path.join(HERE, "rules.json")
 SNIPPET_MAX = 200
 DEFAULT_MAX_CANDIDATES = 2000
+CONFIG_NAME = ".security-scan.json"
 
 # 与 collect_scope.py 保持一致的扩展名映射，供 --path 直接传文件时使用
 sys.path.insert(0, HERE)
@@ -62,6 +65,87 @@ def load_rules(rules_path, l1_only):
             continue
         compiled.append(rule)
     return compiled, broken
+
+
+def load_rule_sets(rule_paths, l1_only):
+    """加载默认与项目自定义规则；同 id 以后加载的项目规则覆盖默认规则。"""
+    merged = {}
+    broken = []
+    order = []
+    for rule_path in rule_paths:
+        rules, errors = load_rules(rule_path, l1_only)
+        broken.extend(errors)
+        for rule in rules:
+            rid = rule.get("id")
+            if rid not in merged:
+                order.append(rid)
+            merged[rid] = rule
+    return [merged[rid] for rid in order if rid in merged], broken
+
+
+def load_project_config(repo):
+    """读取项目根 `.security-scan.json`。
+
+    支持字段：rules（字符串或数组，项目自定义规则文件）、ignore_paths（glob）、
+    allow（rule+path 或 fingerprint，必须写 reason）。配置损坏时不中断扫描，
+    只在输出里记录 config_error。
+    """
+    cfg = {"rules": [], "ignore_paths": [], "allow": []}
+    path = os.path.join(repo, CONFIG_NAME)
+    if not os.path.isfile(path):
+        return cfg, None
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, json.JSONDecodeError) as exc:
+        return cfg, "%s 解析失败：%s" % (CONFIG_NAME, exc)
+    if not isinstance(data, dict):
+        return cfg, "%s 必须是 JSON object" % CONFIG_NAME
+    rules = data.get("rules", [])
+    if isinstance(rules, str):
+        rules = [rules]
+    ignore_paths = data.get("ignore_paths", [])
+    if isinstance(ignore_paths, str):
+        ignore_paths = [ignore_paths]
+    allow = data.get("allow", [])
+    cfg["rules"] = [str(item) for item in rules if isinstance(item, str) and item]
+    cfg["ignore_paths"] = [str(item) for item in ignore_paths if isinstance(item, str) and item]
+    cfg["allow"] = [item for item in allow if isinstance(item, dict) and item.get("reason")]
+    invalid_allow = len(allow) - len(cfg["allow"]) if isinstance(allow, list) else 0
+    error = "%s 有 %d 条 allow 缺 reason 或不是对象，已忽略" % (CONFIG_NAME, invalid_allow) if invalid_allow else None
+    return cfg, error
+
+
+def normalize_rel(path):
+    return str(path or "").replace("\\", "/").lstrip("./")
+
+
+def ignored_by_config(rel_path, patterns):
+    rel = normalize_rel(rel_path)
+    return any(fnmatch.fnmatch(rel, pattern) for pattern in patterns or [])
+
+
+def fingerprint_for(rule_id, rel_path, line_no):
+    raw = "%s|%s|%s" % (rule_id, normalize_rel(rel_path), line_no)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def allow_hit(candidate, allow_entries):
+    for entry in allow_entries or []:
+        rule = entry.get("rule") or entry.get("rule_id")
+        if rule and rule != candidate.get("rule_id"):
+            continue
+        paths = entry.get("path", [])
+        if isinstance(paths, str):
+            paths = [paths]
+        if paths and not any(fnmatch.fnmatch(normalize_rel(candidate.get("file")), pattern) for pattern in paths):
+            continue
+        fingerprint = entry.get("fingerprint")
+        if fingerprint and fingerprint != candidate.get("fingerprint"):
+            continue
+        if rule or paths or fingerprint:
+            return entry
+    return None
 
 
 def rules_for_language(rules, language):
@@ -124,6 +208,7 @@ def scan_file(abs_path, rel_path, language, changed_lines, rules_cache, rules):
                 "line": idx,
                 "kind": rule["kind"],
                 "rule_id": rule["id"],
+                "fingerprint": fingerprint_for(rule["id"], rel_path, idx),
                 "category": rule.get("category", ""),
                 "cwe": rule.get("cwe", ""),
                 "severity_hint": rule.get("severity_hint", "info"),
@@ -178,17 +263,40 @@ def main():
         repo = os.path.abspath(args.repo)
         targets = targets_from_paths(repo, args.path)
 
-    rules, broken = load_rules(args.rules, args.l1_only)
+    project_cfg, config_error = load_project_config(repo)
+    ignored = [target for target in targets if not ignored_by_config(target[0], project_cfg["ignore_paths"])]
+    ignored_count = len(targets) - len(ignored)
+    targets = ignored
+
+    custom_rule_paths = []
+    for item in project_cfg["rules"]:
+        custom_rule_paths.append(item if os.path.isabs(item) else os.path.join(repo, item))
+    if args.rules != DEFAULT_RULES:
+        custom_rule_paths.insert(0, args.rules)
+    rule_paths = [DEFAULT_RULES] + [path for path in custom_rule_paths if os.path.isfile(path)]
+    rules, broken = load_rule_sets(rule_paths, args.l1_only)
     rules_cache = {}
     candidates = []
+    suppressed = []
     scanned = 0
     truncated = False
 
     for rel_path, language, changed_lines in targets:
         abs_path = os.path.join(repo, rel_path)
         scanned += 1
-        candidates.extend(
-            scan_file(abs_path, rel_path, language, changed_lines, rules_cache, rules))
+        file_hits = scan_file(abs_path, rel_path, language, changed_lines, rules_cache, rules)
+        for item in file_hits:
+            allow = allow_hit(item, project_cfg["allow"])
+            if allow:
+                suppressed.append({
+                    "file": item["file"],
+                    "line": item["line"],
+                    "rule_id": item["rule_id"],
+                    "fingerprint": item["fingerprint"],
+                    "reason": allow.get("reason", ""),
+                })
+            else:
+                candidates.append(item)
         if len(candidates) >= args.max_candidates:
             truncated = True
             candidates = candidates[:args.max_candidates]
@@ -219,6 +327,9 @@ def main():
         "by_kind": dict(sorted(by_kind.items(), key=lambda kv: -kv[1])),
         "by_category": dict(sorted(by_category.items(), key=lambda kv: -kv[1])),
         "broken_rules": broken,
+        "config_error": config_error,
+        "ignored_files": ignored_count,
+        "suppressed": {"count": len(suppressed), "items": suppressed[:200]},
         "candidates": candidates,
     }
 

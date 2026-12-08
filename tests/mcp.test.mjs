@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { createInterface } from 'node:readline';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -88,4 +90,27 @@ test('MCP initialize and tools/list expose the four configured security tools', 
     arguments: { name: 'SKILL.md' },
   });
   assert.match(doc.content?.[0]?.text || '', /# security-scan/);
+
+  const project = mkdtempSync(join(tmpdir(), 'sec-mcp-paths-'));
+  mkdirSync(join(project, 'src'), { recursive: true });
+  writeFileSync(join(project, 'src', 'Demo.java'), [
+    'class Demo {',
+    '    void run(String cmd) {',
+    '        Runtime.getRuntime().exec(cmd);',
+    '    }',
+    '}',
+  ].join('\n') + '\n', 'utf8');
+  try {
+    const scan = await request('tools/call', {
+      name: 'security_scan',
+      arguments: { mode: 'paths', path: project, paths: ['src'] },
+    });
+    const payload = JSON.parse(scan.content?.[0]?.text || '{}');
+    assert.equal(payload.mode, 'paths');
+    assert.equal(payload.scope.files, 1);
+    assert.ok(payload.candidates.total_candidates >= 1, 'paths mode should prefilter src/Demo.java');
+    assert.ok(payload.candidates.candidates.some((item) => item.rule_id === 'java-sink-runtime-exec'));
+  } finally {
+    rmSync(project, { recursive: true, force: true });
+  }
 });

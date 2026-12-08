@@ -412,12 +412,85 @@ def render_html(data):
     return "".join(out)
 
 
+SARIF_LEVEL = {
+    "critical": "error",
+    "high": "error",
+    "medium": "warning",
+    "low": "note",
+    "info": "note",
+}
+
+
+def sarif_location(finding):
+    loc = finding.get("location") or {}
+    region = {"startLine": int(loc.get("line") or 1)}
+    return {
+        "physicalLocation": {
+            "artifactLocation": {"uri": str(loc.get("file") or "")},
+            "region": region,
+        }
+    }
+
+
+def render_sarif(data):
+    """把 findings.json 渲染成 SARIF 2.1.0，供 GitHub/Azure/GitLab Code Scanning 使用。"""
+    rules = {}
+    results = []
+    for finding in data.get("findings", []):
+        category = finding.get("category") or finding.get("id") or "security-finding"
+        rule_id = "%s-%s" % (finding.get("cwe") or "security", category)
+        if rule_id not in rules:
+            rules[rule_id] = {
+                "id": rule_id,
+                "name": category,
+                "shortDescription": {"text": category},
+                "properties": {"security-severity": finding.get("severity", "medium")},
+            }
+        locations = []
+        try:
+            locations.append(sarif_location(finding))
+        except (TypeError, ValueError):
+            pass
+        results.append({
+            "ruleId": rule_id,
+            "level": SARIF_LEVEL.get(finding.get("severity"), "warning"),
+            "message": {
+                "text": "%s\n\n%s" % (
+                    finding.get("title", ""), finding.get("summary", ""))
+            },
+            "locations": locations,
+            "properties": {
+                "security-scan-id": finding.get("id", ""),
+                "confidence": finding.get("confidence", ""),
+                "severity": finding.get("severity", ""),
+                "owasp": finding.get("owasp", ""),
+                "fix_status": finding.get("fix_status", ""),
+            },
+        })
+    return {
+        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+        "version": "2.1.0",
+        "runs": [{
+            "tool": {
+                "driver": {
+                    "name": "security-scan",
+                    "informationUri": "https://github.com/wcpe/security-scan-skill",
+                    "rules": list(rules.values()),
+                }
+            },
+            "results": results,
+        }],
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description="security-scan 报告渲染")
     parser.add_argument("--findings", required=True, help="findings.json 路径")
     parser.add_argument("--out-dir", required=True, help="报告输出目录")
     parser.add_argument("--md-name", default="report.md")
     parser.add_argument("--html-name", default="report.html")
+    parser.add_argument("--sarif-name", default="report.sarif",
+                        help="SARIF 文件名；传空字符串则不生成")
     args = parser.parse_args()
 
     try:
@@ -429,16 +502,22 @@ def main():
     os.makedirs(args.out_dir, exist_ok=True)
     md_path = os.path.join(args.out_dir, args.md_name)
     html_path = os.path.join(args.out_dir, args.html_name)
+    sarif_path = os.path.join(args.out_dir, args.sarif_name) if args.sarif_name else None
 
     with open(md_path, "w", encoding="utf-8") as fh:
         fh.write(render_markdown(data))
     with open(html_path, "w", encoding="utf-8") as fh:
         fh.write(render_html(data))
+    if sarif_path:
+        with open(sarif_path, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(render_sarif(data), ensure_ascii=False, indent=2) + "\n")
 
     counts = count_by_severity(data["findings"])
     print("报告已生成：")
     print("  Markdown：%s" % md_path)
     print("  HTML：%s" % html_path)
+    if sarif_path:
+        print("  SARIF：%s" % sarif_path)
     print("  问题分布：" + "，".join(
         "%s %d" % (SEVERITY_LABEL[level], counts[level]) for level in SEVERITY_ORDER))
     return 0

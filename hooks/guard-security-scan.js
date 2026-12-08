@@ -14,6 +14,7 @@ const CODE_EXT = new Set([
   '.env', '.html', '.htm', '.jsp',
 ])
 const MAX_FILES = 200
+const MAX_SPARSE_LINES = 200000
 const ARG = '("[^"]+"|\'[^\']+\'|[^\\s;&|]+)'
 
 function allow () {
@@ -66,14 +67,62 @@ function isScannable (relPath) {
   return CODE_EXT.has(ext) || name === 'Dockerfile' || name === 'Makefile'
 }
 
-function stagedFiles (repo) {
-  const out = runGit(repo, ['diff', '--cached', '--name-only', '--diff-filter=ACMR'])
-  if (!out) return []
-  return out.split(/\r?\n/).map((line) => line.trim()).filter((line) => line && isScannable(line))
+function parseStagedDiff (diffText) {
+  const entries = []
+  let current = null
+  let newLine = 0
+  for (const line of String(diffText || '').split(/\r?\n/)) {
+    if (line.startsWith('diff --git ')) {
+      if (current && current.added.length) entries.push(current)
+      current = { path: '', added: [] }
+      newLine = 0
+      continue
+    }
+    if (!current) continue
+    if (line.startsWith('+++ b/')) {
+      current.path = line.slice(6).trim()
+      continue
+    }
+    if (line.startsWith('+++ ')) {
+      const target = line.slice(4).replace(/\t$/, '')
+      if (target !== '/dev/null') current.path = target.replace(/^b\//, '').trim()
+      continue
+    }
+    if (line.startsWith('@@')) {
+      const match = line.match(/@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/)
+      newLine = match ? Number(match[1]) : 0
+      continue
+    }
+    if (!current.path || newLine <= 0) continue
+    if (line.startsWith('+') && !line.startsWith('+++')) {
+      current.added.push({ line: newLine, text: line.slice(1) })
+      newLine += 1
+      continue
+    }
+    if (line.startsWith('-') && !line.startsWith('---')) continue
+    if (line.startsWith(' ')) newLine += 1
+  }
+  if (current && current.added.length) entries.push(current)
+  return entries
 }
 
-function stagedContent (repo, relPath) {
-  return runGit(repo, ['show', ':' + relPath])
+function stagedAddedEntries (repo) {
+  const diff = runGit(repo, ['diff', '--cached', '--unified=0', '--no-color', '--no-ext-diff'])
+  if (diff === null) return []
+  return parseStagedDiff(diff).filter((entry) => entry.path && isScannable(entry.path))
+}
+
+function sparseContent (entry) {
+  if (!entry.added.length) return ''
+  const maxLine = Math.max(...entry.added.map((item) => item.line))
+  // 防止在超大的生成文件/压缩文件里因一条靠后的新增行分配巨大数组。
+  // 超过上限时回退为只扫新增行本身，宁少保真行号也不把 Hook 卡死。
+  if (maxLine > MAX_SPARSE_LINES) return entry.added.map((item) => item.text).join('\n')
+  const lines = Array.from({ length: maxLine }, () => '')
+  for (const item of entry.added) {
+    if (item.line > 0 && item.line <= maxLine) lines[item.line - 1] = item.text
+  }
+  return lines.join('\n')
 }
 
 function runL1 (python, l1Script, tempDir, relPath, content, index) {
@@ -135,14 +184,14 @@ async function main () {
   try {
     let index = 0
     for (const repo of repos) {
-      const files = stagedFiles(repo)
-      if (files.length > MAX_FILES) {
-        console.error(`[security-scan] 暂存文件超过 ${MAX_FILES} 个，仅扫描前 ${MAX_FILES} 个。`)
+      const entries = stagedAddedEntries(repo)
+      if (entries.length > MAX_FILES) {
+        console.error(`[security-scan] 暂存变更文件超过 ${MAX_FILES} 个，仅扫描前 ${MAX_FILES} 个。`)
       }
-      for (const relPath of files.slice(0, MAX_FILES)) {
-        const content = stagedContent(repo, relPath)
+      for (const entry of entries.slice(0, MAX_FILES)) {
+        const content = sparseContent(entry)
         if (content === null || !content.trim()) continue
-        const hit = runL1(python, l1Script, tempDir, relPath, content, index++)
+        const hit = runL1(python, l1Script, tempDir, entry.path, content, index++)
         if (hit) hits.push(`仓库 ${repo}\n${hit}`)
       }
     }
