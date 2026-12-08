@@ -11,7 +11,7 @@ const PLUGIN_ROOT = resolve(HERE, '..')
 const SKILL_ROOT = join(PLUGIN_ROOT, 'skills', 'security-scan')
 const SCRIPTS = join(SKILL_ROOT, 'scripts')
 const { findPython } = createRequire(import.meta.url)('../hooks/find-python.cjs')
-const SERVER = { name: 'security-scan', version: '0.2.0' }
+const SERVER = { name: 'security-scan', version: '0.3.0' }
 
 const TOOLS = [
   {

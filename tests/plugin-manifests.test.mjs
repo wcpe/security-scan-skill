@@ -35,7 +35,7 @@ test('root agent-plugins manifest and four host manifests stay aligned', () => {
   assert.equal(root.$schema, 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json');
   assert.deepEqual(Object.keys(root).sort(), ROOT_KEYS.slice().sort());
   assert.equal(root.name, 'security-scan');
-  assert.equal(root.version, '0.2.0');
+  assert.equal(root.version, '0.3.0');
   assert.equal(root.description, codex.description);
   assert.deepEqual(root.author, codex.author);
   assert.equal(root.homepage, codex.homepage);
@@ -44,7 +44,7 @@ test('root agent-plugins manifest and four host manifests stay aligned', () => {
 
   for (const manifest of [codex, claude, devin, antigravity]) {
     assert.equal(manifest.name, 'security-scan');
-    assert.equal(manifest.version, '0.2.0');
+    assert.equal(manifest.version, '0.3.0');
     assert.equal(manifest.license, 'MIT');
     assert.equal(manifest.repository, 'https://github.com/wcpe/security-scan-skill');
   }

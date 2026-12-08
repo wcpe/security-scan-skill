@@ -76,7 +76,7 @@ test('MCP initialize and tools/list expose the four configured security tools', 
     clientInfo: { name: 'security-scan-tests', version: '1.0.0' },
   });
   assert.equal(init.serverInfo?.name, 'security-scan');
-  assert.equal(init.serverInfo?.version, '0.2.0');
+  assert.equal(init.serverInfo?.version, '0.3.0');
 
   const listed = await request('tools/list');
   const names = listed.tools.map((tool) => tool.name).sort();

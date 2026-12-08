@@ -2,7 +2,7 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "security-scan",
   "displayName": "Security Scan",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "分层代码安全扫描与修复闭环：L1 快检 / L2 增量语义分析 / L3 跨文件污点追踪 / 全量审计，规则预筛加模型验证并产出 Markdown 与 HTML 报告。",
   "suggestedPrompts": [
     "对当前工作区的未提交代码变更做一次 L2 安全扫描",
