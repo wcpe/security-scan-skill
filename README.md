@@ -28,21 +28,32 @@
 
 仓库根带 `.claude-plugin/plugin.json` manifest，`skills/` + `commands/` 沿用 Claude Code 插件布局：
 
-```bash
-# 作为 marketplace/local 插件安装
-claude plugin add /path/to/security-scan-skill
-# 或拷入项目/用户插件目录后启用
+```text
+# 从 wcpe 市场安装
+/plugin marketplace add wcpe/plugin-marketplaces
+/plugin install security-scan@wcpe
 ```
 
 斜杠命令：`/security-scan`（默认 L2）、`/security-scan-l1`、`/security-scan-l3`、`/security-scan-full`。
 
 ### Codex 插件
 
-仓库带 `.codex-plugin/plugin.json`（`skills` 指向 `./skills/`），按 Codex 插件目录装入即可。
+仓库带 `.codex-plugin/plugin.json`（`skills` 指向 `./skills/`），可先从 wcpe 市场安装：
+
+```bash
+codex plugin marketplace add <plugin-marketplaces 本地路径>
+codex plugin add security-scan@wcpe
+```
 
 ### Devin 插件
 
 仓库带 `.devin-plugin/plugin.json` manifest + `skills/security-scan/SKILL.md`（Devin 的插件加载约定）。在 Devin 侧用仓库 URL 安装插件后，`security-scan` 技能即被模型按触发词自动调用；引擎脚本（`scripts/*.py`）由会话内的 exec 工具直接执行，仅需 `python3`（可选 `ripgrep` 加速预筛）。
+
+### Hook 与 MCP
+
+- **提交门 Hook**：`git commit` 前对暂存区代码运行 L1 高置信规则；命中时阻断提交并提示先确认/修复。`git push` 只提示运行 L3，不强制拦截。三条配置都同时注册 `PreToolUse` 提交门与 `PostToolUse` 写入快检，写入 matcher 统一覆盖 `apply_patch` / `Edit` / `Write` / `MultiEdit` / `edit` / `write` / `str_replace_editor` / `replace`；宿主未装 Python、插件根缺失或钩子异常时静默放行。配置：Claude `hooks/hooks.json`、Codex `hooks/codex.json`、Devin 根 `hooks.json`。
+- **MCP 工具**：`security_scan` 收集 L2/L3/全量范围并预筛候选点；`security_scan_l1` 检查文件或代码片段；`security_scan_rules` 查询规则；`security_scan_read_doc` 读取技能与语言参考。MCP 只读，不直接改代码。
+- 预筛命中不是漏洞判定；仍要按 `SKILL.md` 验证 source → sink → sanitizer 的完整因果链，确认后才修复。
 
 ### Antigravity 插件
 
@@ -58,6 +69,8 @@ agy plugin list
 把 `skills/security-scan/` 整个目录拷进 agent 的技能目录即可（opencode、Cursor、Gemini CLI 等通用）。
 
 ## 引擎脚本（也可脱离技能直接跑）
+
+以下命令在**本仓库根目录**执行；在目标项目里调用时，把 `skills/...` 换成 `$SKILL/scripts/...`（技能目录绝对路径）。
 
 ```bash
 # L1 快检指定文件
@@ -79,10 +92,16 @@ python skills/security-scan/scripts/install_l1_hook.py
 ## 目录结构
 
 ```
+.mcp.json                       # Claude MCP 配置
+.codex-mcp.json                 # Codex MCP 配置
+hooks.json                      # Devin Hook 配置
+plugin.json                     # agent-plugins 根清单
 .antigravity-plugin/plugin.json # Antigravity 插件 manifest
 .claude-plugin/plugin.json      # Claude Code 插件 manifest
 .codex-plugin/plugin.json       # Codex 插件 manifest
 .devin-plugin/plugin.json       # Devin 插件 manifest
+hooks/                          # 跨宿主 Hook 启动器与提交门
+mcp/security-scan-mcp.mjs       # 只读 MCP server
 commands/                       # Claude Code 斜杠命令（4 个模式入口）
 skills/security-scan/
   SKILL.md                      # 技能正文：模式路由、验证纪律、报告与修复闭环
@@ -94,3 +113,7 @@ skills/security-scan/
 
 - 纯性能问题（N+1、慢查询）、纯代码风格 / 可读性 review、纯重构、从零写新功能、license 合规——不是本技能目标。
 - 与人工代码审查、渗透测试、SAST/SCA、组织现有安全流程是互补关系，不替代它们。
+
+## 许可
+
+MIT

@@ -168,7 +168,7 @@ python "$SKILL/scripts/render_report.py" --findings .tmp/security-scan/<ts>/find
 
 ## L1 常开快检（可选 hook）
 
-L1 除了当作手动模式跑，还可以装成 Claude Code 的 `PostToolUse` 钩子，在每次 Edit / Write 之后自动对刚写入的内容做高危模式快检，命中就把提示回流给模型，在下一轮改动里处理掉。
+L1 除了当作手动模式跑，插件自带 `PreToolUse` 提交门与 `PostToolUse` 常开快检：前者只拦 `git commit` 的暂存区，后者覆盖 `apply_patch` / `Edit` / `Write` / `MultiEdit` / `edit` / `write` / `str_replace_editor` / `replace` 写入工具，对刚写入的内容做高危模式快检，命中就把提示回流给模型，在下一轮改动里处理掉。宿主未装 Python、插件根缺失或钩子异常时一律静默放行，不打断会话。
 
 ```bash
 # 手动对单个文件跑 L1

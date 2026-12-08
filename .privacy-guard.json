@@ -1,0 +1,14 @@
+{
+  "allow": [
+    {
+      "path": "hooks/guard-security-scan.js",
+      "rule": "smb-share-path",
+      "reason": "正则字面量里的转义反斜杠"
+    },
+    {
+      "path": "skills/security-scan/scripts/rules.json",
+      "rule": "smb-share-path",
+      "reason": "规则库中的正则转义反斜杠，不是 SMB 路径"
+    }
+  ]
+}

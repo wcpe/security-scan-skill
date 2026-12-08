@@ -33,7 +33,7 @@ for _stream in (sys.stdout, sys.stderr):
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HOOK_SCRIPT = os.path.join(HERE, "l1_check.py").replace("\\", "/")
-MATCHER = "Edit|Write|MultiEdit"
+MATCHER = "^(apply_patch|Edit|Write|MultiEdit|edit|write|str_replace_editor|replace)$"
 MARKER = "l1_check.py"  # 用于识别本技能安装的条目
 
 

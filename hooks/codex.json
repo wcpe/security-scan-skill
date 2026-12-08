@@ -1,0 +1,31 @@
+{
+  "description": "Security Scan guardrails for Codex: commit gate plus write-time L1 checks.",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "^exec_command$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${PLUGIN_ROOT}/hooks/run-hook.mjs\" --host codex guard-security-scan.js",
+            "commandWindows": "node \"%PLUGIN_ROOT%/hooks/run-hook.mjs\" --host codex guard-security-scan.js",
+            "statusMessage": "检查暂存代码安全"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "^(apply_patch|Edit|Write|MultiEdit|edit|write|str_replace_editor|replace)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${PLUGIN_ROOT}/hooks/run-hook.mjs\" --host codex l1-hook.mjs",
+            "commandWindows": "node \"%PLUGIN_ROOT%/hooks/run-hook.mjs\" --host codex l1-hook.mjs",
+            "statusMessage": "检查本轮写入代码"
+          }
+        ]
+      }
+    ]
+  }
+}

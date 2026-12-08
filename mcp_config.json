@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "security-scan": {
+      "command": "node",
+      "args": ["${PLUGIN_ROOT}/mcp/security-scan-mcp.mjs"]
+    }
+  }
+}
