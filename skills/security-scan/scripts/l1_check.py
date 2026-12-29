@@ -63,12 +63,12 @@ def load_project_l1_context(project_root):
     return {"config": cfg, "error": error, "rules": rules, "broken": broken}
 
 
-def scan_text(rules, language, text, is_test_path, rel_path=""):
+def scan_text(rules, language, text, is_test_path, rel_path="", first_line=1):
     """对文本逐行套用 L1 规则，返回候选点字典列表。"""
     from prefilter import fingerprint_for, rules_for_language
     applicable = rules_for_language(rules, language)
     hits = []
-    for idx, raw in enumerate(text.splitlines(), start=1):
+    for idx, raw in enumerate(text.splitlines(), start=first_line):
         line = raw.strip()
         if not line:
             continue

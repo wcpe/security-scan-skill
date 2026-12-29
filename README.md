@@ -47,15 +47,23 @@ codex plugin add security-scan@wcpe
 
 ### Devin 插件
 
-仓库带 `.devin-plugin/plugin.json` manifest + `skills/security-scan/SKILL.md`（Devin 的插件加载约定）。在 Devin 侧用仓库 URL 安装插件后，`security-scan` 技能即被模型按触发词自动调用；引擎脚本（`scripts/*.py`）由会话内的 exec 工具直接执行，仅需 `python3`（可选 `ripgrep` 加速预筛）。
+仓库带 `.devin-plugin/plugin.json` manifest + `skills/security-scan/SKILL.md`（Devin 的插件加载约定）。在 Devin 侧用仓库 URL 安装插件后，`security-scan` 技能即被模型按触发词自动调用；引擎脚本（`scripts/*.py`）由会话内的 exec 工具直接执行，仅需 `python3` 和读取变更时使用的 Git。
 
-### Hook 与 MCP
+### 0.5.0 的按需命令
 
-插件默认不注册 `PreToolUse` 或 `PostToolUse`，不会在每次命令或编辑时启动 Node 钩子，也不会默认拦截提交。可以手动运行下文的 L1 快检，或使用技能、斜杠命令和 MCP。已单独配置的 Git 钩子和 Claude 项目设置不受影响。
+安装插件只加载技能和宿主支持的命令。扫描运行时只依赖 Python 3 标准库，读取 Git 变更时还需要 Git。插件不再注册 Node MCP、提交门或编辑钩子。旧版手工配置的服务和钩子不会自动删除，升级前请核对对应配置。
 
-- **可选工具钩子**。需要会话内检查时，可在自己的插件副本中按宿主选择 `hooks/optional/` 下的模板。Claude Code 将 `claude.json` 复制到 `hooks/hooks.json`，Codex 或 Devin 在对应的插件清单中将 `hooks` 设为 `./hooks/optional/codex.json` 或 `./hooks/optional/devin.json`。启用后，匹配的命令或编辑会启动 Node。提交门检查暂存区新增行，命中高置信规则时阻断提交，推送前仅提示运行 L3。写入钩子对刚写入的内容执行 L1 快检。
-- **MCP 工具**：`security_scan` 收集 L2/L3/整仓/指定 `paths` 范围并预筛候选点；`security_scan_l1` 检查文件或代码片段；`security_scan_rules` 查询规则；`security_scan_read_doc` 读取技能与语言参考。MCP 只读，不直接改代码。
-- 预筛命中不是漏洞判定；仍要按 `SKILL.md` 验证 source → sink → sanitizer 的完整因果链，确认后才修复。
+将 `$CLI` 设为 `skills/security-scan/scripts/security_scan.py` 的实际路径，在目标项目目录执行以下命令。需要指定仓库时，给 `scan` 或 `staged` 传入 `--repo <项目目录>`。
+
+| 原工具 | 按需命令 |
+|---|---|
+| `security_scan` | `python "$CLI" scan --mode l2`，另支持 `l3 --base <ref>`、`full` 和 `paths --path src`。可重复传 `--path`，`--max-candidates` 默认 500 |
+| `security_scan_l1` | `python "$CLI" l1 --file src/foo.py`，或 `python "$CLI" l1 --stdin --filename foo.py` 从标准输入读取 UTF-8 代码片段 |
+| `security_scan_rules` | `python "$CLI" rules --language python --kind sink --l1-only`，按需省略筛选条件 |
+| `security_scan_read_doc` | `python "$CLI" doc references/lang/python.md`，仅限技能说明和内置参考文档 |
+| 暂存区检查 | `python "$CLI" staged`，只检查 Git 索引中新增的行。未命中返回 0，命中 L1 模式返回 2，读取失败返回 1 |
+
+暂存检查可由已有的 Git 提交流程显式调用，也可手动执行。提交前要检查时运行 `staged`，推送前建议运行 L3。原有 Claude Code 项目级 Python 写入检查仍可由用户选择安装。上述预筛结果需要结合技能说明核实，不能据此直接认定漏洞。
 
 ### Antigravity 插件
 
@@ -82,7 +90,7 @@ python skills/security-scan/scripts/l1_check.py --file src/foo.py --file src/bar
 python skills/security-scan/scripts/collect_scope.py --mode l3 --base origin/main --out .tmp/scope.json
 python skills/security-scan/scripts/prefilter.py --scope .tmp/scope.json --out .tmp/candidates.json
 
-# 或扫描指定目录/文件（MCP 的 mode=paths 等价入口）
+# 或扫描指定目录/文件
 python skills/security-scan/scripts/collect_scope.py --mode paths --path src/auth --path src/export --out .tmp/scope.json
 
 # 模型逐条验证后渲染报告（findings.json 由验证环节产出）
@@ -120,20 +128,15 @@ python skills/security-scan/scripts/install_l1_hook.py --scope project --dry-run
 ## 目录结构
 
 ```
-.mcp.json                       # Claude MCP 配置
-.codex-mcp.json                 # Codex MCP 配置
-hooks/optional/                 # 可选工具钩子模板（claude.json、codex.json、devin.json）
 plugin.json                     # agent-plugins 根清单
 .antigravity-plugin/plugin.json # Antigravity 插件 manifest
 .claude-plugin/plugin.json      # Claude Code 插件 manifest
 .codex-plugin/plugin.json       # Codex 插件 manifest
 .devin-plugin/plugin.json       # Devin 插件 manifest
-hooks/                          # 跨宿主 Hook 启动器与提交门
-mcp/security-scan-mcp.mjs       # 只读 MCP server
 commands/                       # Claude Code 斜杠命令（4 个模式入口）
 skills/security-scan/
   SKILL.md                      # 技能正文：模式路由、验证纪律、报告与修复闭环
-  scripts/                      # 检测引擎：collect_scope / prefilter / l1_check / render_report / install_l1_hook + rules.json
+  scripts/                      # 按需入口 security_scan.py 与检测引擎 collect_scope / prefilter / l1_check / render_report / install_l1_hook + rules.json
   references/                   # taint-analysis 方法论、报告格式、8 种语言专项规则
 ```
 

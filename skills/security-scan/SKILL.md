@@ -166,9 +166,20 @@ python "$SKILL/scripts/render_report.py" --findings .tmp/security-scan/<ts>/find
 - **依赖库自身的已知 CVE**：那是 SCA 的活，不是本技能的输出。可以在报告末尾提一句建议跑依赖扫描，别混进 findings 表。
 - **纯代码风格、可读性、性能问题**：不是安全问题，不进这份报告。
 
-## L1 常开快检（可选 hook）
+## 按需检查和可选的 L1 写入检查
 
-默认手动运行 L1。插件不自动注册命令或编辑钩子。显式启用 `hooks/optional/` 中的宿主模板后，`PreToolUse` 提交门与 `PostToolUse` 写入快检才会生效。前者只拦 `git commit` 的暂存区**新增行**，不会因为文件里已有历史遗留高危写法而误拦无关改动；后者覆盖 `apply_patch` / `Edit` / `Write` / `MultiEdit` / `edit` / `write` / `str_replace_editor` / `replace` 写入工具，对刚写入的内容做高危模式快检，命中就把提示回流给模型，在下一轮改动里处理掉。宿主未装 Python、插件根缺失或钩子异常时一律静默放行，不打断会话。
+插件不启动 Node MCP 或命令钩子。需要检查暂存内容时，在目标仓库执行 `python "$SKILL/scripts/security_scan.py" staged`。只检查 Git 索引的新增行，命中返回 2 并保留文件名和行号，读取失败返回 1。推送前建议执行 L3。
+
+同一个 Python 入口还可执行以下操作。参数路径以当前目录为基准，`scan`、`staged` 可传 `--repo` 指定仓库。
+
+```bash
+python "$SKILL/scripts/security_scan.py" scan --mode paths --path src
+python "$SKILL/scripts/security_scan.py" l1 --stdin --filename Example.java
+python "$SKILL/scripts/security_scan.py" rules --language java --kind sink --l1-only
+python "$SKILL/scripts/security_scan.py" doc references/lang/java-kotlin.md
+```
+
+`scan` 支持 `l2`、`l3`、`full`、`paths`，默认最多返回 500 条候选，按需指定 `--max-candidates`。保留范围与候选清单供复核时使用上文的分步流程。
 
 项目根可放 `.security-scan.json`：`rules` 追加自定义规则、`ignore_paths` 跳过匹配路径、`allow` 按 rule+path 或 fingerprint 定向豁免（必须写 `reason`）。豁免只在输出里计数并列明，不改变「候选点仍需语义验证」的判定纪律。
 

@@ -3,16 +3,13 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const require = createRequire(import.meta.url);
-const { findPython } = require('../hooks/find-python.cjs');
-const python = findPython() || 'python';
+const python = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
+const cli = path.join(repoRoot, 'skills', 'security-scan', 'scripts', 'security_scan.py');
 const l1Script = path.join(repoRoot, 'skills', 'security-scan', 'scripts', 'l1_check.py');
-const commitGuard = path.join(repoRoot, 'hooks', 'guard-security-scan.js');
 const renderReport = path.join(repoRoot, 'skills', 'security-scan', 'scripts', 'render_report.py');
 
 function tempDir(prefix) {
@@ -40,14 +37,6 @@ function stageFile(dir, lines) {
   git(dir, 'add', 'Demo.java');
 }
 
-function runNode(script, payload) {
-  return spawnSync(process.execPath, [script], {
-    input: JSON.stringify(payload),
-    encoding: 'utf8',
-    timeout: 30000,
-  });
-}
-
 function runPython(script, args = [], payload = null) {
   return spawnSync(python, [script, ...args], {
     input: payload === null ? undefined : JSON.stringify(payload),
@@ -56,11 +45,8 @@ function runPython(script, args = [], payload = null) {
   });
 }
 
-function commitPayload(dir) {
-  return {
-    tool_input: { command: 'git commit -m x', workdir: dir },
-    cwd: dir,
-  };
+function staged(dir) {
+  return runPython(cli, ['staged', '--repo', dir]);
 }
 
 function riskyLines(extra = []) {
@@ -74,20 +60,24 @@ test('提交门只扫暂存新增行：新增高危阻断，既有与删除不�
   const fresh = gitRepo(['class Demo {', '}']);
   dirs.push(fresh);
   stageFile(fresh, riskyLines());
-  const blocked = runNode(commitGuard, commitPayload(fresh));
+  // 工作区恢复安全内容后仍须只读 Git 索引。
+  writeFileSync(path.join(fresh, 'Demo.java'), 'class Demo {}', 'utf8');
+  const blocked = staged(fresh);
+  assert.match(blocked.stderr, /Demo\.java:3 /);
   assert.equal(blocked.status, 2, `new risky line should block; stderr=${blocked.stderr}`);
   assert.match(blocked.stderr + blocked.stdout, /command-injection|Runtime\.getRuntime/);
 
   const existing = gitRepo(riskyLines());
   dirs.push(existing);
   stageFile(existing, riskyLines(['        System.out.println("ok");']));
-  const allowedExisting = runNode(commitGuard, commitPayload(existing));
+  writeFileSync(path.join(existing, 'Demo.java'), riskyLines().join('\n'), 'utf8');
+  const allowedExisting = staged(existing);
   assert.equal(allowedExisting.status, 0, `existing risky line should not block; stderr=${allowedExisting.stderr}`);
 
   const deleted = gitRepo(riskyLines());
   dirs.push(deleted);
   stageFile(deleted, ['class Demo {', '    void run(String cmd) {', '    }', '}']);
-  const allowedDelete = runNode(commitGuard, commitPayload(deleted));
+  const allowedDelete = staged(deleted);
   assert.equal(allowedDelete.status, 0, `deleted risky line should not block; stderr=${allowedDelete.stderr}`);
 });
 
@@ -195,4 +185,65 @@ test('render_report 生成可解析 SARIF 并保留文件行号', (t) => {
   const location = sarif.runs[0].results[0].locations[0].physicalLocation;
   assert.equal(location.artifactLocation.uri, 'src/a.py');
   assert.equal(location.region.startLine, 12);
+});
+
+test('暂存检查保留文件名、行号和项目豁免配置', (t) => {
+  const repo = gitRepo(['class Demo {}']);
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const target = '空 格.java';
+  writeFileSync(path.join(repo, target), riskyLines().join('\n'), 'utf8');
+  git(repo, 'add', target);
+  const first = staged(repo);
+  assert.equal(first.status, 2, first.stderr);
+  assert.match(first.stderr, /空 格\.java:3 /);
+  writeFileSync(path.join(repo, '.security-scan.json'), JSON.stringify({
+    allow: [{ rule: 'java-sink-runtime-exec', path: target, reason: '测试豁免' }],
+  }));
+  const exempt = staged(repo);
+  assert.equal(exempt.status, 0, exempt.stderr);
+  assert.match(exempt.stderr, /已豁免/);
+});
+
+test('按需范围扫描支持 paths/full/l2/l3，保留候选和截断标志', (t) => {
+  const repo = gitRepo(['class Demo {}']);
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  stageFile(repo, riskyLines());
+  for (const mode of ['paths', 'full', 'l2', 'l3']) {
+    const opts = ['scan', '--repo', repo, '--mode', mode, '--max-candidates', '1'];
+    if (mode === 'paths') opts.push('--path', 'Demo.java');
+    if (mode === 'l3') {
+      git(repo, 'commit', '-qm', 'fixture');
+      opts.push('--base', 'HEAD~1');
+    }
+    const scan = runPython(cli, opts);
+    assert.equal(scan.status, 0, scan.stderr);
+    const payload = JSON.parse(scan.stdout);
+    assert.equal(payload.mode, mode);
+    assert.equal(payload.scope.files, 1);
+    assert.equal(payload.candidates.total_candidates, 1);
+    assert.equal(payload.candidates.candidates[0].rule_id, 'java-sink-runtime-exec');
+    assert.ok(payload.candidates.truncated);
+  }
+  assert.equal(runPython(cli, ['scan', '--repo', repo, '--mode', 'paths']).status, 1);
+});
+
+test('L1 文件与 UTF-8 片段、内置规则查询和受限文档读取', (t) => {
+  const dir = tempDir('sec-cli-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'Example.java');
+  writeFileSync(file, riskyLines().join('\n'), 'utf8');
+  const result = spawnSync(python, [cli, 'l1', '--stdin', '--filename', '测试.java', '--file', file], {
+    input: riskyLines().join('\n'), encoding: 'utf8', timeout: 30000,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /测试\.java:3 /);
+  assert.match(result.stdout, /Example\.java:3 /);
+  const rules = JSON.parse(runPython(cli, ['rules', '--l1-only', '--language', 'Java', '--kind', 'sink']).stdout);
+  assert.ok(rules.rules.some(r => r.id === 'java-sink-runtime-exec'));
+  assert.ok(rules.rules.every(r => r.kind === 'sink' && r.l1));
+  assert.equal(rules.count, rules.rules.length);
+  assert.match(runPython(cli, ['doc', 'SKILL.md']).stdout, /# security-scan/);
+  assert.ok(runPython(cli, ['doc', 'references/lang/java-kotlin.md']).stdout.length > 100);
+  assert.equal(runPython(cli, ['doc', '../SKILL.md']).status, 1);
+  assert.equal(runPython(cli, ['doc', 'scripts/rules.json']).status, 1);
 });

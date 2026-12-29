@@ -19,12 +19,6 @@ const ROOT_KEYS = [
   'version',
 ];
 
-function mcpServerPath (value) {
-  return value
-    .replace(/^\$\{(?:CLAUDE_)?PLUGIN_ROOT\}\//, '')
-    .replace(/^\.\//, '');
-}
-
 test('root agent-plugins manifest and four host manifests stay aligned', () => {
   const root = readJson('plugin.json');
   const codex = readJson('.codex-plugin', 'plugin.json');
@@ -35,7 +29,7 @@ test('root agent-plugins manifest and four host manifests stay aligned', () => {
   assert.equal(root.$schema, 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json');
   assert.deepEqual(Object.keys(root).sort(), ROOT_KEYS.slice().sort());
   assert.equal(root.name, 'security-scan');
-  assert.equal(root.version, '0.4.0');
+  assert.equal(root.version, '0.5.0');
   assert.equal(root.description, codex.description);
   assert.deepEqual(root.author, codex.author);
   assert.equal(root.homepage, codex.homepage);
@@ -44,94 +38,45 @@ test('root agent-plugins manifest and four host manifests stay aligned', () => {
 
   for (const manifest of [codex, claude, devin, antigravity]) {
     assert.equal(manifest.name, 'security-scan');
-    assert.equal(manifest.version, '0.4.0');
+    assert.equal(manifest.version, '0.5.0');
     assert.equal(manifest.license, 'MIT');
     assert.equal(manifest.repository, 'https://github.com/wcpe/security-scan-skill');
   }
 });
 
-test('tool hooks require explicit opt-in on every host', () => {
+test('no host registers a background server or an automatic tool hook', () => {
   for (const dir of ['.', '.claude-plugin', '.codex-plugin', '.devin-plugin', '.antigravity-plugin']) {
-    assert.equal(readJson(dir, 'plugin.json').hooks, undefined, dir);
+    const manifest = readJson(dir, 'plugin.json');
+    assert.equal(manifest.hooks, undefined, dir);
+    assert.equal(manifest.mcpServers, undefined, dir);
+    if (['.claude-plugin', '.codex-plugin', '.devin-plugin'].includes(dir)) {
+      assert.equal(manifest.skills, './skills/');
+    }
   }
-  for (const file of ['hooks.json', 'hooks/hooks.json', 'hooks/codex.json']) {
-    assert.ok(!existsSync(path.join(repoRoot, file)), `unexpected default hook file: ${file}`);
-  }
-});
-
-test('Claude / Codex / Devin declare the shared skills tree and valid host paths', () => {
-  const codex = readJson('.codex-plugin', 'plugin.json');
-  const claude = readJson('.claude-plugin', 'plugin.json');
-  const devin = readJson('.devin-plugin', 'plugin.json');
-
-  for (const manifest of [codex, claude, devin]) {
-    assert.equal(manifest.skills, './skills/');
-  }
-
-  assert.equal(codex.skills, './skills/');
-  assert.equal(codex.mcpServers, './.codex-mcp.json');
-  assert.equal(claude.mcpServers, './.mcp.json');
-
-  const devinServer = devin.mcpServers['security-scan'];
-  assert.equal(devinServer.command, 'node');
-  assert.equal(devinServer.cwd, '.');
-  assert.equal(mcpServerPath(devinServer.args[0]), 'mcp/security-scan-mcp.mjs');
-
-  for (const relative of [
-    'skills/security-scan/SKILL.md',
-    'hooks/optional/claude.json',
-    'hooks/optional/codex.json',
-    'hooks/optional/devin.json',
-    '.mcp.json',
-    '.codex-mcp.json',
-    'mcp_config.json',
-  ]) {
-    assert.ok(existsSync(path.join(repoRoot, relative)), `missing ${relative}`);
-  }
-});
-
-test('all MCP declarations resolve to the same stdio server', () => {
-  const configs = [
-    ['Claude', readJson('.mcp.json')],
-    ['Codex', readJson('.codex-mcp.json')],
-    ['generic', readJson('mcp_config.json')],
-    ['Devin', readJson('.devin-plugin', 'plugin.json')],
-  ];
-
-  for (const [label, config] of configs) {
-    const server = config.mcpServers['security-scan'];
-    assert.ok(server, `${label} missing security-scan server`);
-    assert.equal(server.command, 'node', `${label} command`);
-    assert.equal(mcpServerPath(server.args[0]), 'mcp/security-scan-mcp.mjs', `${label} script`);
-  }
-  assert.ok(existsSync(path.join(repoRoot, 'mcp', 'security-scan-mcp.mjs')));
-});
-
-test('skill, command, hook, MCP, and license paths exist', () => {
-  assert.ok(existsSync(path.join(repoRoot, 'plugin.json')));
-  assert.ok(existsSync(path.join(repoRoot, 'skills', 'security-scan', 'SKILL.md')));
-  for (const command of [
-    'security-scan.md',
-    'security-scan-l1.md',
-    'security-scan-l3.md',
-    'security-scan-full.md',
-  ]) {
-    assert.ok(existsSync(path.join(repoRoot, 'commands', command)));
-  }
-  assert.ok(existsSync(path.join(repoRoot, 'LICENSE')));
   for (const file of [
-    'hooks/optional/claude.json',
-    'hooks/optional/codex.json',
-    'hooks/optional/devin.json',
-    'hooks/run-hook.mjs',
-    'hooks/l1-hook.mjs',
-    'hooks/guard-security-scan.js',
-    '.mcp.json',
-    '.codex-mcp.json',
-    'mcp_config.json',
-    'mcp/security-scan-mcp.mjs',
+    'hooks.json', 'hooks/hooks.json', 'hooks/codex.json', 'hooks/optional/claude.json',
+    'hooks/optional/devin.json', 'hooks/optional/codex.json', 'hooks/run-hook.mjs',
+    'hooks/guard-security-scan.js', 'hooks/l1-hook.mjs', '.mcp.json',
+    '.codex-mcp.json', 'mcp_config.json', 'mcp/security-scan-mcp.mjs',
   ]) {
-    assert.ok(existsSync(path.join(repoRoot, file)), `missing ${file}`);
+    assert.ok(!existsSync(path.join(repoRoot, file)), 'unexpected runtime file: ' + file);
+  }
+});
+
+test('all skill, command, Python CLI and license paths exist', () => {
+  for (const file of [
+    'skills/security-scan/SKILL.md',
+    'commands/security-scan.md', 'commands/security-scan-l1.md',
+    'commands/security-scan-l3.md', 'commands/security-scan-full.md',
+    'skills/security-scan/scripts/security_scan.py',
+    'skills/security-scan/scripts/l1_check.py',
+    'skills/security-scan/scripts/collect_scope.py',
+    'skills/security-scan/scripts/prefilter.py',
+    'skills/security-scan/scripts/render_report.py',
+    'skills/security-scan/scripts/install_l1_hook.py',
+    'skills/security-scan/scripts/rules.json', 'LICENSE',
+  ]) {
+    assert.ok(existsSync(path.join(repoRoot, file)), 'missing ' + file);
   }
 });
 

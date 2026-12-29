@@ -223,6 +223,10 @@ def targets_from_scope(scope_path):
     """从 scope.json 读出文件清单。"""
     with open(scope_path, "r", encoding="utf-8") as fh:
         scope = json.load(fh)
+    return scope_targets(scope)
+
+
+def scope_targets(scope):
     repo = scope.get("repo", ".")
     targets = [
         (entry["path"], entry.get("language", "other"), entry.get("changed_lines", []))
@@ -243,26 +247,8 @@ def targets_from_paths(repo, paths):
     return targets
 
 
-def main():
-    parser = argparse.ArgumentParser(description="security-scan 规则预筛")
-    parser.add_argument("--scope", help="collect_scope.py 产出的 scope.json")
-    parser.add_argument("--path", action="append", default=[], help="直接指定文件，可重复")
-    parser.add_argument("--repo", default=".", help="仓库根目录，--path 模式下用于计算相对路径")
-    parser.add_argument("--rules", default=DEFAULT_RULES, help="规则文件路径")
-    parser.add_argument("--l1-only", action="store_true", help="只用 L1 快检规则集")
-    parser.add_argument("--max-candidates", type=int, default=DEFAULT_MAX_CANDIDATES)
-    parser.add_argument("--out", help="输出 JSON 路径；不给则打印到标准输出")
-    args = parser.parse_args()
-
-    if not args.scope and not args.path:
-        parser.error("需要 --scope 或至少一个 --path")
-
-    if args.scope:
-        repo, targets = targets_from_scope(args.scope)
-    else:
-        repo = os.path.abspath(args.repo)
-        targets = targets_from_paths(repo, args.path)
-
+def prefilter_targets(repo, targets, rules_file=DEFAULT_RULES, l1_only=False,
+                      max_candidates=DEFAULT_MAX_CANDIDATES):
     project_cfg, config_error = load_project_config(repo)
     ignored = [target for target in targets if not ignored_by_config(target[0], project_cfg["ignore_paths"])]
     ignored_count = len(targets) - len(ignored)
@@ -271,10 +257,10 @@ def main():
     custom_rule_paths = []
     for item in project_cfg["rules"]:
         custom_rule_paths.append(item if os.path.isabs(item) else os.path.join(repo, item))
-    if args.rules != DEFAULT_RULES:
-        custom_rule_paths.insert(0, args.rules)
+    if rules_file != DEFAULT_RULES:
+        custom_rule_paths.insert(0, rules_file)
     rule_paths = [DEFAULT_RULES] + [path for path in custom_rule_paths if os.path.isfile(path)]
-    rules, broken = load_rule_sets(rule_paths, args.l1_only)
+    rules, broken = load_rule_sets(rule_paths, l1_only)
     rules_cache = {}
     candidates = []
     suppressed = []
@@ -297,9 +283,9 @@ def main():
                 })
             else:
                 candidates.append(item)
-        if len(candidates) >= args.max_candidates:
+        if len(candidates) >= max_candidates:
             truncated = True
-            candidates = candidates[:args.max_candidates]
+            candidates = candidates[:max_candidates]
             break
 
     # 优先看落在改动行内的、以及严重级别提示更高的候选点
@@ -316,7 +302,7 @@ def main():
         if item["category"]:
             by_category[item["category"]] = by_category.get(item["category"], 0) + 1
 
-    result = {
+    return {
         "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "repo": repo.replace("\\", "/"),
         "rules_loaded": len(rules),
@@ -333,6 +319,31 @@ def main():
         "candidates": candidates,
     }
 
+
+def main():
+    parser = argparse.ArgumentParser(description="security-scan 规则预筛")
+    parser.add_argument("--scope", help="collect_scope.py 产出的 scope.json")
+    parser.add_argument("--path", action="append", default=[], help="直接指定文件，可重复")
+    parser.add_argument("--repo", default=".", help="仓库根目录，--path 模式下用于计算相对路径")
+    parser.add_argument("--rules", default=DEFAULT_RULES, help="规则文件路径")
+    parser.add_argument("--l1-only", action="store_true", help="只用 L1 快检规则集")
+    parser.add_argument("--max-candidates", type=int, default=DEFAULT_MAX_CANDIDATES)
+    parser.add_argument("--out", help="输出 JSON 路径；不给则打印到标准输出")
+    args = parser.parse_args()
+
+    if not args.scope and not args.path:
+        parser.error("需要 --scope 或至少一个 --path")
+
+    if args.scope:
+        repo, targets = targets_from_scope(args.scope)
+    else:
+        repo = os.path.abspath(args.repo)
+        targets = targets_from_paths(repo, args.path)
+
+    result = prefilter_targets(repo, targets, args.rules, args.l1_only, args.max_candidates)
+    scanned = result["scanned_files"]
+    candidates = result["candidates"]
+    truncated = result["truncated"]
     text = json.dumps(result, ensure_ascii=False, indent=2)
     if args.out:
         os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
