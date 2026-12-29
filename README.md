@@ -17,7 +17,7 @@
 
 | 模式 | 扫描范围 | 分析强度 | 典型时机 |
 |---|---|---|---|
-| **L1 静态快检** | 本轮刚生成 / 刚改动的代码片段 | 高危模式匹配，秒级 | 写完代码随手一扫；或装成 git hook 常开 |
+| **L1 静态快检** | 本轮刚生成 / 刚改动的代码片段 | 高危模式匹配，秒级 | 手动快检或显式启用写入检查 |
 | **L2 轻量扫描** | 工作区未提交的增量变更 | 语义理解单变更的可控性与汇聚点 | 单个编码任务收尾时 |
 | **L3 深度扫描** | 已提交但未审查的变更 + 跨文件调用链 | 跨文件跨函数完整污点数据流追踪 | 提交后、推送 / 发 PR / 发布 / 部署前 |
 | **全量扫描** | 整仓，或指定目录 / 文件 | 同 L3，按模块分治 | 整仓审计、接手陌生项目、安全专项 |
@@ -51,7 +51,9 @@ codex plugin add security-scan@wcpe
 
 ### Hook 与 MCP
 
-- **提交门 Hook**：`git commit` 前对暂存区**新增行**运行 L1 高置信规则；命中时阻断提交并提示先确认/修复，不会因为文件里已有历史遗留命中而误拦无关改动。`git push` 只提示运行 L3，不强制拦截。三条配置都同时注册 `PreToolUse` 提交门与 `PostToolUse` 写入快检，写入 matcher 统一覆盖 `apply_patch` / `Edit` / `Write` / `MultiEdit` / `edit` / `write` / `str_replace_editor` / `replace`；宿主未装 Python、插件根缺失或钩子异常时静默放行。配置：Claude `hooks/hooks.json`、Codex `hooks/codex.json`、Devin 根 `hooks.json`。
+插件默认不注册 `PreToolUse` 或 `PostToolUse`，不会在每次命令或编辑时启动 Node 钩子，也不会默认拦截提交。可以手动运行下文的 L1 快检，或使用技能、斜杠命令和 MCP。已单独配置的 Git 钩子和 Claude 项目设置不受影响。
+
+- **可选工具钩子**。需要会话内检查时，可在自己的插件副本中按宿主选择 `hooks/optional/` 下的模板。Claude Code 将 `claude.json` 复制到 `hooks/hooks.json`，Codex 或 Devin 在对应的插件清单中将 `hooks` 设为 `./hooks/optional/codex.json` 或 `./hooks/optional/devin.json`。启用后，匹配的命令或编辑会启动 Node。提交门检查暂存区新增行，命中高置信规则时阻断提交，推送前仅提示运行 L3。写入钩子对刚写入的内容执行 L1 快检。
 - **MCP 工具**：`security_scan` 收集 L2/L3/整仓/指定 `paths` 范围并预筛候选点；`security_scan_l1` 检查文件或代码片段；`security_scan_rules` 查询规则；`security_scan_read_doc` 读取技能与语言参考。MCP 只读，不直接改代码。
 - 预筛命中不是漏洞判定；仍要按 `SKILL.md` 验证 source → sink → sanitizer 的完整因果链，确认后才修复。
 
@@ -87,9 +89,11 @@ python skills/security-scan/scripts/collect_scope.py --mode paths --path src/aut
 python skills/security-scan/scripts/render_report.py --findings .tmp/findings.json --out-dir .tmp/security-scan
 # 同一目录会同时生成 report.md、report.html 与 report.sarif（可上传 Code Scanning）
 
-# 装 L1 git 拦截钩子（可选）
-python skills/security-scan/scripts/install_l1_hook.py
+# 可选，预览 Claude Code 项目级写入检查的 settings.json 变更
+python skills/security-scan/scripts/install_l1_hook.py --scope project --dry-run
 ```
+
+`install_l1_hook.py` 只用于 Claude Code 写入检查，不安装 Git 原生钩子。如需启用，请先核对预览，再移除 `--dry-run`。
 
 语言专项规则见 `references/lang/`（java-kotlin / js-ts / python / go / rust / php / csharp / ruby），污点分析方法论见 `references/taint-analysis.md`，报告结构见 `references/report-format.md`。
 
@@ -118,7 +122,7 @@ python skills/security-scan/scripts/install_l1_hook.py
 ```
 .mcp.json                       # Claude MCP 配置
 .codex-mcp.json                 # Codex MCP 配置
-hooks.json                      # Devin Hook 配置
+hooks/optional/                 # 可选工具钩子模板（claude.json、codex.json、devin.json）
 plugin.json                     # agent-plugins 根清单
 .antigravity-plugin/plugin.json # Antigravity 插件 manifest
 .claude-plugin/plugin.json      # Claude Code 插件 manifest

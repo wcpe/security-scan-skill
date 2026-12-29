@@ -22,6 +22,5 @@
       "args": ["./mcp/security-scan-mcp.mjs"],
       "cwd": "."
     }
-  },
-  "hooks": "./hooks.json"
+  }
 }

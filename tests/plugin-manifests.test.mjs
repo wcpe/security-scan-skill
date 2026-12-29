@@ -50,6 +50,15 @@ test('root agent-plugins manifest and four host manifests stay aligned', () => {
   }
 });
 
+test('tool hooks require explicit opt-in on every host', () => {
+  for (const dir of ['.', '.claude-plugin', '.codex-plugin', '.devin-plugin', '.antigravity-plugin']) {
+    assert.equal(readJson(dir, 'plugin.json').hooks, undefined, dir);
+  }
+  for (const file of ['hooks.json', 'hooks/hooks.json', 'hooks/codex.json']) {
+    assert.ok(!existsSync(path.join(repoRoot, file)), `unexpected default hook file: ${file}`);
+  }
+});
+
 test('Claude / Codex / Devin declare the shared skills tree and valid host paths', () => {
   const codex = readJson('.codex-plugin', 'plugin.json');
   const claude = readJson('.claude-plugin', 'plugin.json');
@@ -60,11 +69,8 @@ test('Claude / Codex / Devin declare the shared skills tree and valid host paths
   }
 
   assert.equal(codex.skills, './skills/');
-  assert.equal(codex.hooks, './hooks/codex.json');
   assert.equal(codex.mcpServers, './.codex-mcp.json');
-  assert.equal(claude.hooks, undefined, 'Claude auto-loads hooks/hooks.json; declaring it again duplicates hooks');
   assert.equal(claude.mcpServers, './.mcp.json');
-  assert.equal(devin.hooks, './hooks.json');
 
   const devinServer = devin.mcpServers['security-scan'];
   assert.equal(devinServer.command, 'node');
@@ -73,9 +79,9 @@ test('Claude / Codex / Devin declare the shared skills tree and valid host paths
 
   for (const relative of [
     'skills/security-scan/SKILL.md',
-    'hooks/hooks.json',
-    'hooks/codex.json',
-    'hooks.json',
+    'hooks/optional/claude.json',
+    'hooks/optional/codex.json',
+    'hooks/optional/devin.json',
     '.mcp.json',
     '.codex-mcp.json',
     'mcp_config.json',
@@ -114,9 +120,9 @@ test('skill, command, hook, MCP, and license paths exist', () => {
   }
   assert.ok(existsSync(path.join(repoRoot, 'LICENSE')));
   for (const file of [
-    'hooks/hooks.json',
-    'hooks/codex.json',
-    'hooks.json',
+    'hooks/optional/claude.json',
+    'hooks/optional/codex.json',
+    'hooks/optional/devin.json',
     'hooks/run-hook.mjs',
     'hooks/l1-hook.mjs',
     'hooks/guard-security-scan.js',

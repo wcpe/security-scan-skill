@@ -22,16 +22,16 @@ const WRITE_TOOLS = [
 ];
 
 const HOSTS = [
-  ['Claude', ['hooks', 'hooks.json'], 'Bash', 'claude'],
-  ['Codex', ['hooks', 'codex.json'], '^exec_command$', 'codex'],
-  ['Devin', ['hooks.json'], '^exec$', 'devin'],
+  ['Claude', ['hooks', 'optional', 'claude.json'], 'Bash', 'claude'],
+  ['Codex', ['hooks', 'optional', 'codex.json'], '^Bash$', 'codex'],
+  ['Devin', ['hooks', 'optional', 'devin.json'], '^exec$', 'devin'],
 ];
 
 function eventsOf (config) {
   return config.hooks || config;
 }
 
-test('all hosts register commit gate and the same write-tool L1 matcher', () => {
+test('optional templates preserve the commit gate and the same write-tool L1 matcher', () => {
   for (const [label, file, preMatcher, host] of HOSTS) {
     const events = eventsOf(readJson(...file));
     const pre = events.PreToolUse.find((group) => group.matcher === preMatcher);
