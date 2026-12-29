@@ -62,7 +62,7 @@ test('Claude / Codex / Devin declare the shared skills tree and valid host paths
   assert.equal(codex.skills, './skills/');
   assert.equal(codex.hooks, './hooks/codex.json');
   assert.equal(codex.mcpServers, './.codex-mcp.json');
-  assert.equal(claude.hooks, './hooks/hooks.json');
+  assert.equal(claude.hooks, undefined, 'Claude auto-loads hooks/hooks.json; declaring it again duplicates hooks');
   assert.equal(claude.mcpServers, './.mcp.json');
   assert.equal(devin.hooks, './hooks.json');
 
